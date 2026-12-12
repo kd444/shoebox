@@ -1,0 +1,135 @@
+<p align="center"><img src="docs/icon.png" width="128" alt="iPhone Importer icon"></p>
+
+<h1 align="center">iPhone Importer</h1>
+
+<p align="center">
+A free Mac app that copies <b>only the new</b> photos and videos from your iPhone to any drive or folder,<br>
+and shows exactly what's already imported, <b>even after you've moved your imports into your own folders.</b>
+</p>
+
+---
+
+## Why
+
+Image Capture only checks the folder you're importing into. Once you sort your photos into
+folders like `Trips/Goa` or `2026/December`, it can't tell what you already have, so you
+either copy thousands of files twice or miss some.
+
+iPhone Importer checks the **whole destination**. A photo counts as imported if it is anywhere on the drive,
+in any folder. It shows you where each one is.
+
+## Features
+
+- **Imported vs. new at a glance:** every photo on your iPhone has a badge. Green ✓ means it's on the drive (in any folder), blue **NEW** means not yet imported.
+- **Where each photo is:** the sidebar lists your folders with how many of the phone's photos are in each. The info panel shows every place a photo exists, with **Show in Finder**.
+- **Import any way you like:** all new items (⌘I), a selection (⇧⌘I), one month, or drag photos onto a folder. You get progress, speed and time left, a notification, and a Dock badge.
+- **Any destination:** external drives, network drives, or any folder on your Mac.
+- **Preview:** press Space for Quick Look on photos and videos. Videos play inline. Arrow keys move through the grid. ⌘1 shows the grid, ⌘2 the list.
+- **Duplicate cleanup:** finds extra copies *on the destination*, checks them byte-for-byte, and moves the extras to a review folder or the Trash. You can undo it.
+- **Light and dark mode**, native SwiftUI. Everything runs on your Mac, with no internet, account, or tracking.
+
+## Quality: your originals, untouched
+
+By default, every file is copied **exactly** as it is on the iPhone: the same bytes, full resolution, and all metadata
+(date taken, location, camera, Live Photo pairs, HDR, ProRAW, ProRes). That is the same thing Image Capture does
+with *Keep Originals*.
+
+| Setting (⌘,) | What you get |
+|---|---|
+| **Original** (default) | A bit-for-bit copy. HEIC stays HEIC, MOV stays MOV. Best quality, smallest files. |
+| **Convert HEIC to JPEG** | Re-encoded at maximum JPEG quality with full resolution and all metadata kept. Opens everywhere, but files are larger and it isn't a bit-for-bit copy. Videos are never converted. |
+
+> **Tip:** on the iPhone, go to **Settings → Apps → Photos → Transfer to Mac or PC** and choose **Keep Originals**.
+> "Automatic" lets iOS convert files during the transfer.
+
+## Safety: how it protects your files
+
+- **Read-only on your iPhone.** It never deletes or changes anything on the phone.
+- **Never overwrites.** If a file with the same name already exists, the new one gets a new name (`IMG_0001_1.HEIC`).
+- **Verified copies.** Each file is first copied to a hidden temp folder. Its size is checked, and only then is it moved into place and recorded. If you stop halfway or unplug the drive, nothing ends up half-written.
+- **Checks free space and write access** before an import starts.
+- **Duplicate cleanup is careful:**
+  - A file only counts as a duplicate when it is on the **destination more than once**. A photo on your iPhone and also on the drive is *imported*, not a duplicate.
+  - Before moving anything, the contents are compared **byte-for-byte (SHA-256)**. Files that share a name and size but differ are left alone.
+  - **Protected folders:** mark folders like your archive as protected, and nothing in them is ever moved.
+  - Extras go to a `Duplicates (iPhone Importer)` folder (keeping their original paths) or to the Trash. Nothing is deleted permanently.
+  - **Undo Last Cleanup** puts everything back. Every move is logged in `.iphone-import/moves.tsv`.
+- **Tested:** the file-handling code has an automated test suite (`scripts/test.sh`).
+
+## Install
+
+**Requirements:** a Mac with Apple silicon (M1 or later) running macOS 14 Sonoma or later.
+
+### Option A: download (easiest)
+
+1. Download `iPhone-Importer-x.y.z.zip` from the [Releases](../../releases) page and double-click it to unzip.
+2. Drag **iPhone Importer** into your **Applications** folder.
+3. The first time, **right-click the app → Open → Open**. If macOS still blocks it, go to
+   **System Settings → Privacy & Security** and click **Open Anyway**.
+   *(This happens because the app is free and isn't signed with a paid Apple Developer account. You only need to do it once.)*
+
+### Option B: build it yourself (about 2 minutes)
+
+```bash
+xcode-select --install            # one time: Apple's free Command Line Tools
+git clone https://github.com/kd444/iphone-importer.git
+cd iphone-importer
+scripts/build-app.sh              # builds build/iPhone Importer.app
+open build                        # drag the app into Applications
+```
+
+An app you build yourself doesn't trigger the Gatekeeper warning.
+
+## How to use
+
+1. **Quit Photos and Image Capture** so they don't hold on to the phone.
+2. Connect your iPhone with a cable, **unlock it**, and tap **Trust** if asked.
+3. Open iPhone Importer. Under **Import To**, pick a drive or choose **Add Location…** for any folder.
+4. The first scan of a big drive takes a few minutes. After that, it takes seconds.
+5. Click **Import N New**. Done. Next time, only the new photos are copied.
+
+macOS may ask for permission to access the drive or folder. Click **Allow**.
+
+## How it knows what's imported
+
+A phone item counts as imported if a file with the **same name and size** exists **anywhere** on the destination,
+or if it's in the import record `<destination>/.iphone-import/ledger.tsv`. That record lets it remember photos you
+later converted, renamed or deleted on purpose, so they aren't copied again.
+
+The folder list is cached in `.iphone-import/index-v2.json`, and later scans only re-read folders that changed.
+Developer folders (`node_modules`, `venv`, …), app bundles and hidden files are skipped.
+
+## Command-line version
+
+```bash
+build/iphone-import status --drive "/Volumes/MyDrive" --show 20   # what's new? (copies nothing)
+build/iphone-import import --drive "/Volumes/MyDrive"             # import new items
+build/iphone-import import --drive "/Volumes/MyDrive" --dest "Phone Backups" --limit 500 --dry-run
+```
+
+## Limits
+
+- Matching uses file name and size, which is reliable for iPhone originals. Contents are hashed only for duplicate cleanup.
+- Photos stored only in iCloud ("Optimize iPhone Storage") aren't on the phone, so no USB tool can copy them.
+  Turn on **Download and Keep Originals** first, or use the Photos app.
+- The prebuilt download is for Apple silicon Macs. On an Intel Mac, build it yourself.
+
+## Development
+
+```bash
+scripts/test.sh          # run the tests
+scripts/build-app.sh     # build the app and a release zip into build/
+swift tools/make-icon.swift icon.png   # redraw the icon
+```
+
+Code layout: `Sources/iPhoneImporter/` holds the app. `Engine.swift` is the file logic: paths, duplicate cleanup, undo and JPEG conversion,
+with no UI, so it's fully testable. `Core.swift` handles drive indexing and the iPhone connection (ImageCaptureCore).
+`Sources/iphone-import/` is the CLI, and `Tests/` holds the test suite.
+
+Ideas borrowed from other tools: date-based subfolders and a "safe while downloading" design from
+[Rapid Photo Downloader](https://damonlynch.net/rapid/features.html), an "Unknown Date" folder for undated files from
+[phockup](https://github.com/ivandokov/phockup), and staged, verified duplicate handling from [Czkawka](https://github.com/qarmin/czkawka).
+
+## License
+
+MIT. See [LICENSE](LICENSE).
