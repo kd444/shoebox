@@ -7,6 +7,10 @@ A free Mac app that copies <b>only the new</b> photos and videos from your iPhon
 and shows exactly what's already imported, <b>even after you've moved your imports into your own folders.</b>
 </p>
 
+<p align="center"><img src="docs/demo.gif" width="800" alt="Shoebox imports the 20 photos that are new on the iPhone, then sorts the drive into year, month and place folders"></p>
+<p align="center"><sub>Import only what's new, then organize by date and place. <a href="docs/demo.mp4">Watch in full quality (MP4)</a>.<br>
+The demo uses a made-up iPhone and drive with drawn sample pictures.</sub></p>
+
 ---
 
 ## Why
@@ -133,6 +137,14 @@ with no UI, so it's fully testable. `Core.swift` handles drive indexing and the 
 Ideas borrowed from other tools: date-based subfolders and a "safe while downloading" design from
 [Rapid Photo Downloader](https://damonlynch.net/rapid/features.html), an "Unknown Date" folder for undated files from
 [phockup](https://github.com/ivandokov/phockup), and staged, verified duplicate handling from [Czkawka](https://github.com/qarmin/czkawka).
+
+### Demo recording
+
+`scripts/demo/record.sh <work folder>` rebuilds the GIF's frames: it draws sample pictures (no real photos),
+runs a demo copy of the app (`SHOEBOX_DEMO`, with its own settings) against a made-up iPhone and drive, and lets
+it click through import and organize by itself. The app saves pictures of its own window only, so nothing else on
+your screen is recorded and no Screen Recording permission is needed. Then make `docs/demo.mp4` and
+`docs/demo.gif` from the frames with ffmpeg.
 
 ## License
 

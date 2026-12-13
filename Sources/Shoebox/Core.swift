@@ -150,10 +150,29 @@ enum PhoneState: Equatable {
     }
 }
 
+/// A photo or video on the phone. ICCameraFile in real use; DemoAsset in demo mode.
+protocol PhoneAsset: AnyObject {
+    var assetName: String { get }
+    var assetSize: Int64 { get }
+    var assetDate: Date? { get }
+    func thumbnailData(_ done: @escaping (Data?) -> Void)
+    @discardableResult func download(to dir: URL, as name: String, _ done: @escaping (String?, Error?) -> Void) -> Progress?
+}
+
+extension ICCameraFile: PhoneAsset {
+    var assetName: String { name ?? "Untitled" }
+    var assetSize: Int64 { Int64(fileSize) }
+    var assetDate: Date? { creationDate ?? exifCreationDate }
+    func thumbnailData(_ done: @escaping (Data?) -> Void) { requestThumbnailData(options: nil) { d, _ in done(d) } }
+    func download(to dir: URL, as name: String, _ done: @escaping (String?, Error?) -> Void) -> Progress? {
+        requestDownload(options: [.downloadsDirectoryURL: dir, .saveAsFilename: name, .overwrite: true]) { s, e in done(s, e) }
+    }
+}
+
 final class PhoneService: NSObject, ObservableObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
     @Published var state: PhoneState = .searching
     @Published var deviceName: String?
-    @Published var files: [ICCameraFile] = []
+    @Published var files: [PhoneAsset] = []
     private let browser = ICDeviceBrowser()
     private(set) var camera: ICCameraDevice?
 
@@ -225,10 +244,10 @@ final class Thumbnails {
 
     func cached(_ key: String) -> NSImage? { cache.object(forKey: key as NSString) }
 
-    func load(_ file: ICCameraFile, key: String) async -> NSImage? {
+    func load(_ file: PhoneAsset, key: String) async -> NSImage? {
         if let img = cached(key) { return img }
         return await withCheckedContinuation { cont in
-            file.requestThumbnailData(options: nil) { data, _ in
+            file.thumbnailData { data in
                 let img = data.flatMap { NSImage(data: $0) }
                 if let img { self.cache.setObject(img, forKey: key as NSString) }
                 cont.resume(returning: img)

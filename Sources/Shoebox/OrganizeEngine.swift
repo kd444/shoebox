@@ -470,9 +470,13 @@ final class PlaceNamer {
         names = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
     }
 
+    /// A real photo position in each cell, so a lookup names where photos were taken,
+    /// not the cell's rounded corner (Paris photos were coming back as "Clichy").
+    private var samples: [String: (Double, Double)] = [:]
+
     func missing(_ infos: [MediaInfo]) -> [String] {
-        Array(Set(infos.compactMap { m in m.lat.flatMap { la in m.lon.map { OrganizePlanner.cellKey(la, $0) } } }))
-            .filter { names[$0] == nil }.sorted()
+        for m in infos { if let la = m.lat, let lo = m.lon { let k = OrganizePlanner.cellKey(la, lo); if samples[k] == nil { samples[k] = (la, lo) } } }
+        return samples.keys.filter { names[$0] == nil }.sorted()
     }
 
     /// Looks up each missing cell with Apple's geocoder, slowly enough to stay under its rate limit.
@@ -480,7 +484,7 @@ final class PlaceNamer {
         let geocoder = CLGeocoder()
         for (i, c) in cells.enumerated() {
             if cancelled() { break }
-            let p = c.split(separator: ",").compactMap { Double($0) }
+            let p = samples[c].map { [$0.0, $0.1] } ?? c.split(separator: ",").compactMap { Double($0) }
             guard p.count == 2 else { continue }
             for attempt in 0..<3 {
                 if let marks = try? await geocoder.reverseGeocodeLocation(CLLocation(latitude: p[0], longitude: p[1])) {

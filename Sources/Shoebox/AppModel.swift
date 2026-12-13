@@ -7,7 +7,7 @@ import UserNotifications
 
 struct PhoneItem: Identifiable {
     let id: Int
-    let file: ICCameraFile
+    let file: PhoneAsset
     let name: String
     let size: Int64
     let date: Date
@@ -221,7 +221,12 @@ final class AppModel: ObservableObject {
         if drivePath.isEmpty || !FileManager.default.isWritableFile(atPath: drivePath),
            let v = volumes.first { drivePath = v.path } else { loadDrive() }
         // Testing switch: SHOEBOX_NO_PHONE=1 leaves the iPhone alone (e.g. while Image Capture uses it).
-        if ProcessInfo.processInfo.environment["SHOEBOX_NO_PHONE"] == nil { phone.start() }
+        if let demo = Demo.folder {
+            savedFolders = [demo.appendingPathComponent("Demo Drive").path]
+            drivePath = savedFolders[0]
+            phone.startDemo(demo.appendingPathComponent("Demo iPhone"))
+            if Demo.tour { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { DemoTour(model: self).run() } }
+        } else if ProcessInfo.processInfo.environment["SHOEBOX_NO_PHONE"] == nil { phone.start() }
         let nc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             nc.publisher(for: n).sink { [weak self] _ in
@@ -238,6 +243,7 @@ final class AppModel: ObservableObject {
     // MARK: Destinations
 
     func refreshVolumes() {
+        if Demo.isOn { volumes = []; return }   // demo shows only the demo drive, never your real disks
         let keys: [URLResourceKey] = [.volumeIsInternalKey, .volumeIsRootFileSystemKey, .volumeIsReadOnlyKey]
         volumes = (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? [])
             .filter { u in
@@ -294,6 +300,9 @@ final class AppModel: ObservableObject {
             DispatchQueue.main.async {
                 guard gen == self.scanGeneration else { return }
                 var merged = map
+                // Files imported this session that the scan may have missed; skip any that were moved
+                // since (by Organize or in Finder), or they'd show up twice and look like duplicates.
+                self.sessionAdds = self.sessionAdds.filter { FileManager.default.fileExists(atPath: root.appendingPathComponent($0.1).path) }
                 for (k, p) in self.sessionAdds where !(merged[k]?.contains(p) ?? false) { merged[k, default: []].append(p) }
                 self.onDrive = merged
                 self.indexState = .ready(files: merged.values.reduce(0) { $0 + $1.count })
@@ -305,12 +314,12 @@ final class AppModel: ObservableObject {
 
     // MARK: Items & status
 
-    private func setFiles(_ files: [ICCameraFile]) {
+    private func setFiles(_ files: [PhoneAsset]) {
         items = files.enumerated().map { i, f in
-            let name = f.name ?? "Untitled"
-            let size = Int64(f.fileSize)
+            let name = f.assetName
+            let size = f.assetSize
             return PhoneItem(id: i, file: f, name: name, size: size,
-                             date: f.creationDate ?? f.exifCreationDate ?? .distantPast,
+                             date: f.assetDate ?? .distantPast,
                              key: itemKey(name, size),
                              isVideo: videoExts.contains((name as NSString).pathExtension.uppercased()))
         }
@@ -436,7 +445,7 @@ final class AppModel: ObservableObject {
         let target = dir.appendingPathComponent(it.name)
         if FileManager.default.fileExists(atPath: target.path) { return done(target) }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        it.file.requestDownload(options: [.downloadsDirectoryURL: dir, .saveAsFilename: it.name, .overwrite: true]) { saved, err in
+        it.file.download(to: dir, as: it.name) { saved, err in
             DispatchQueue.main.async { done(err == nil ? dir.appendingPathComponent(saved ?? it.name) : nil) }
         }
     }
@@ -533,10 +542,9 @@ final class AppModel: ObservableObject {
         NSApp.dockTile.badgeLabel = "\(max(0, (job?.total ?? 0) - (job?.done ?? 0) - (job?.skipped ?? 0) - (job?.failed ?? 0)))"
         let tmp = root.appendingPathComponent(".iphone-import/tmp", isDirectory: true)
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        let opts: [ICDownloadOption: Any] = [.downloadsDirectoryURL: tmp, .saveAsFilename: it.name, .overwrite: true]
         let token = UUID()
         current = (it, token)
-        let prog = it.file.requestDownload(options: opts) { saved, error in
+        let prog = it.file.download(to: tmp, as: it.name) { saved, error in
             DispatchQueue.main.async {
                 // Ignore a late callback for an import that was already aborted.
                 guard self.current?.token == token else { return }
