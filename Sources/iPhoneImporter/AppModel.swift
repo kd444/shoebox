@@ -45,7 +45,7 @@ enum Filter: String, CaseIterable, Identifiable {
     }
 }
 
-enum Mode: Hashable { case phone, duplicates }
+enum Mode: Hashable { case phone, duplicates, organize }
 enum ViewStyle: String { case grid, list }
 
 enum FolderLayout: String, CaseIterable, Identifiable {
@@ -125,6 +125,8 @@ struct ImportJob {
 final class AppModel: ObservableObject {
     let phone = PhoneService()
     lazy var dupes = DuplicatesModel(app: self)
+    lazy var organize = OrganizeModel(app: self)
+    private var jobImported: [String] = []     // paths imported by the current job, for Organize
 
     // Settings
     @Published var drivePath: String { didSet { UserDefaults.standard.set(drivePath, forKey: "drivePath"); loadDrive() } }
@@ -463,6 +465,7 @@ final class AppModel: ObservableObject {
         } else {
             stopRequested = false
             job = ImportJob(total: fresh.count, bytesTotal: bytes)
+            jobImported = []
             // Keep the Mac awake (display may sleep) until the import finishes.
             sleepActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
                                                                   reason: "Importing photos from iPhone")
@@ -541,6 +544,8 @@ final class AppModel: ObservableObject {
             UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
         }
         if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+        organize.organizeImported(jobImported)
+        jobImported = []
     }
 
     private func finishOne(_ it: PhoneItem, folder: String?, tmp: URL, error: Error?) {
@@ -576,6 +581,7 @@ final class AppModel: ObservableObject {
             let relPath = rel.isEmpty ? target.lastPathComponent : "\(rel)/\(target.lastPathComponent)"
             try Ledger(root: root).append(key: it.key, relPath: relPath)
             ledgerMap[it.key] = relPath
+            jobImported.append(relPath)
             knownPaths.insert(relPath)
             if target.lastPathComponent.uppercased() == it.name.uppercased() {   // exact original: findable by name + size
                 onDrive[it.key, default: []].append(relPath)

@@ -26,6 +26,7 @@ in any folder. It shows you where each one is.
 - **Any destination:** external drives, network drives, or any folder on your Mac.
 - **Preview:** press Space for Quick Look on photos and videos. Videos play inline. Arrow keys move through the grid. ⌘1 shows the grid, ⌘2 the list.
 - **Duplicate cleanup:** finds extra copies *on the destination*, checks them byte-for-byte, and moves the extras to a review folder or the Trash. You can undo it.
+- **Organize (⇧⌘O):** sorts photos and videos already on the destination into one layout, `Photos & Videos/2026/2026-05 - Grand Teton NP/Group photos/`. It sorts by the date taken and names folders after places (your home town is left out). Inside each folder, files are split into Photos, Group photos (found by counting faces on your Mac), Videos and Screenshots. You see a preview first, it never overwrites, it never moves movies or documents, and you can undo it. It can also organize new imports automatically. Place names are the only thing that goes online: one rough position per area goes to Apple Maps, and you can turn this off.
 - **Light and dark mode**, native SwiftUI. Everything runs on your Mac, with no internet, account, or tracking.
 
 ## Quality: your originals, untouched

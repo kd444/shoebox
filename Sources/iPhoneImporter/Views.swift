@@ -7,16 +7,17 @@ import QuickLook
 /// already copied are kept, the partial one is discarded on next launch, and cleanups stay undoable.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let m = AppModel.shared, m.isImporting || m.dupes.isBusy else { return .terminateNow }
+        guard let m = AppModel.shared, m.isImporting || m.dupes.isBusy || m.organize.isBusy else { return .terminateNow }
         let a = NSAlert()
-        a.messageText = m.isImporting ? "An import is still running" : "A duplicate cleanup is still running"
+        a.messageText = m.isImporting ? "An import is still running" : m.organize.isBusy ? "Organizing is still running" : "A duplicate cleanup is still running"
         a.informativeText = m.isImporting
             ? "If you quit now, everything copied so far is kept and the rest stays on your iPhone. Next time, click Import to pick up where you left off."
-            : "If you quit now, files already moved stay moved and Undo Last Cleanup can still put them back."
+            : "If you quit now, files already moved stay moved and Undo can still put them back."
         a.addButton(withTitle: "Keep Running")
         a.addButton(withTitle: "Quit Anyway")
         guard a.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
         if m.isImporting { m.stop() }
+        m.organize.stop()
         return .terminateNow
     }
 }
@@ -53,6 +54,7 @@ struct iPhoneImporterApp: App {
                 Button("Add Import Location…") { model.addLocation() }
                 Divider()
                 Button("Find Duplicates on Destination") { model.mode = .duplicates }.keyboardShortcut("d", modifiers: [.command, .shift])
+                Button("Organize Destination…") { model.mode = .organize }.keyboardShortcut("o", modifiers: [.command, .shift])
             }
         }
         Settings { SettingsView().environmentObject(model) }
@@ -75,6 +77,10 @@ struct ContentView: View {
             case .duplicates:
                 DuplicatesView(model: model.dupes)
                     .navigationTitle("Duplicates")
+                    .navigationSubtitle(model.driveName)
+            case .organize:
+                OrganizeView(model: model.organize)
+                    .navigationTitle("Organize")
                     .navigationSubtitle(model.driveName)
             }
         }
@@ -233,6 +239,9 @@ struct Sidebar: View {
                         Spacer()
                         if !dupes.groups.isEmpty { Text(dupes.totals.extras.formatted()).foregroundStyle(.secondary).monospacedDigit() }
                     }
+                }
+                row(selected: model.mode == .organize, action: { model.mode = .organize }) {
+                    Label("Organize", systemImage: "wand.and.stars")
                 }
             }
 
@@ -753,6 +762,7 @@ struct SettingsView: View {
                 Label("Checks every copy's size before marking it imported", systemImage: "checkmark.shield")
                 Label("Checks free space before importing", systemImage: "internaldrive")
                 Label("Duplicate cleanup compares contents byte-for-byte, skips protected folders, and can be undone", systemImage: "arrow.uturn.backward")
+                Label("Organize shows a preview first, never overwrites, and can be undone", systemImage: "wand.and.stars")
             }
             .font(.callout)
             Section("When an import finishes") {
