@@ -102,24 +102,33 @@ final class Ledger {
 }
 
 /// Every media file anywhere on the drive (skipping hidden/system folders), keyed by name+size.
-func scanDrive(_ drive: String) -> (keys: Set<String>, count: Int, bytes: Int64) {
+func scanDrive(_ drive: String) -> (keys: Set<String>, count: Int, bytes: Int64, stems: [String: [Date]]) {
     var keys = Set<String>()
+    var stems = [String: [Date]]()
     var count = 0
     var bytes: Int64 = 0
     let root = URL(fileURLWithPath: drive)
-    let props: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey]
+    let props: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
     guard let en = FileManager.default.enumerator(at: root, includingPropertiesForKeys: props,
                                                   options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                                                  errorHandler: { _, _ in true }) else { return (keys, 0, 0) }
+                                                  errorHandler: { _, _ in true }) else { return (keys, 0, 0, [:]) }
     for case let url as URL in en {
         guard mediaExts.contains(url.pathExtension.uppercased()),
               let v = try? url.resourceValues(forKeys: Set(props)), v.isRegularFile == true,
               let size = v.fileSize else { continue }
         keys.insert(key(name: url.lastPathComponent, size: Int64(size)))
+        if let m = v.contentModificationDate { stems[url.deletingPathExtension().lastPathComponent.uppercased(), default: []].append(m) }
         count += 1
         bytes += Int64(size)
     }
-    return (keys, count, bytes)
+    return (keys, count, bytes, stems)
+}
+
+/// Imported before as a converted copy (IMG_1234.JPG for IMG_1234.HEIC): same name, same moment.
+func hasConvertedCopy(_ f: ICCameraFile, _ stems: [String: [Date]]) -> Bool {
+    guard let d = f.creationDate, let name = f.name else { return false }
+    let stem = (name as NSString).deletingPathExtension.uppercased()
+    return stems[stem]?.contains { abs($0.timeIntervalSince(d)) < 90 } ?? false
 }
 
 func human(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
@@ -151,6 +160,7 @@ final class Phone: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
         camera = cam
         cam.delegate = self
         log("Found \(cam.name ?? "device"). Opening session…")
+        cam.mediaPresentation = .originalAssets   // originals, not JPEG / H.264 conversions
         cam.requestOpenSession()
     }
     func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
@@ -160,6 +170,7 @@ final class Phone: NSObject, ICDeviceBrowserDelegate, ICCameraDeviceDelegate {
     // Device
     func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
         if let error { fail("Could not open the iPhone: \(error.localizedDescription). Is it unlocked?") }
+        (device as? ICCameraDevice)?.mediaPresentation = .originalAssets
         log("Reading the phone's photo list (this can take a minute for large libraries)…")
     }
     func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {}
@@ -281,7 +292,7 @@ if opts.command == "scan" { exit(0) }
 let phone = Phone()
 phone.start { cam in
     let files = (cam.mediaFiles ?? []).compactMap { $0 as? ICCameraFile }
-    let fresh = files.filter { !known.contains(key(name: $0.name ?? "", size: Int64($0.fileSize))) }
+    let fresh = files.filter { !known.contains(key(name: $0.name ?? "", size: Int64($0.fileSize))) && !hasConvertedCopy($0, scan.stems) }
         .sorted { ($0.creationDate ?? .distantPast) < ($1.creationDate ?? .distantPast) }
     let newBytes = fresh.reduce(Int64(0)) { $0 + Int64($1.fileSize) }
     log("\nPhone: \(files.count) items. Already on drive: \(files.count - fresh.count). New: \(fresh.count) (\(human(newBytes))).")

@@ -40,8 +40,11 @@ with *Keep Originals*.
 | **Original** (default) | A bit-for-bit copy. HEIC stays HEIC, MOV stays MOV. Best quality, smallest files. |
 | **Convert HEIC to JPEG** | Re-encoded at maximum JPEG quality with full resolution and all metadata kept. Opens everywhere, but files are larger and it isn't a bit-for-bit copy. Videos are never converted. |
 
-> **Tip:** on the iPhone, go to **Settings → Apps → Photos → Transfer to Mac or PC** and choose **Keep Originals**.
-> "Automatic" lets iOS convert files during the transfer.
+The app asks the iPhone for its **originals**. Without that request, iOS hands over JPEG copies of HEIC photos
+and H.264 copies of HEVC videos. Version 1.0 didn't make this request, so it could import converted JPEGs. Those older
+copies are still recognized as imported (same name, same moment taken), so they aren't copied a second time.
+
+> **Tip:** to be safe, also set the iPhone's **Settings → Apps → Photos → Transfer to Mac or PC** to **Keep Originals**.
 
 ## Safety: how it protects your files
 

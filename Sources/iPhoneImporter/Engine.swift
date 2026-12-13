@@ -39,6 +39,21 @@ enum ImportPaths {
     }
 }
 
+// MARK: - Copies saved earlier in a converted format
+
+/// Before the app asked the iPhone for originals, iOS could hand over IMG_1234.JPG for IMG_1234.HEIC
+/// (or an H.264 IMG_1234.MOV for an HEVC one). Such a file is the same shot: same name stem, taken at
+/// the same moment (the app sets each imported file's date to the date taken).
+enum ConvertedCopy {
+    static func stem(_ name: String) -> String { (name as NSString).deletingPathExtension.uppercased() }
+
+    /// The first candidate whose date is within `tolerance` seconds of when the phone item was taken.
+    static func match(taken: Date, candidates: [(rel: String, modified: Date)], tolerance: TimeInterval = 90) -> String? {
+        guard taken != .distantPast else { return nil }
+        return candidates.first { abs($0.modified.timeIntervalSince(taken)) < tolerance }?.rel
+    }
+}
+
 // MARK: - Choosing which duplicate to keep
 
 func topFolder(_ rel: String) -> String {

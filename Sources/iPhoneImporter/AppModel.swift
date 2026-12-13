@@ -163,7 +163,9 @@ final class AppModel: ObservableObject {
 
     private(set) var items: [PhoneItem] = []
     private var byId: [Int: PhoneItem] = [:]
-    private(set) var onDrive: [String: [String]] = [:]
+    private(set) var onDrive: [String: [String]] = [:] { didSet { stemIndex = nil } }
+    private var stemIndex: [String: [String]]?        // name stem -> paths, for converted-copy matching
+    private var modifiedCache: [String: Date] = [:]
     private var ledgerMap: [String: String] = [:]
     private var knownPaths = Set<String>()
     private var sessionAdds: [String: String] = [:]
@@ -322,7 +324,26 @@ final class AppModel: ObservableObject {
         if let p = onDrive[item.key], !p.isEmpty { return .onDrive(p) }
         // Imported under another name (converted to JPEG, or renamed _1): found through the ledger.
         if let p = ledgerMap[item.key] { return knownPaths.contains(p) ? .onDrive([p]) : .importedEarlier(p) }
+        if let p = convertedCopy(of: item) { return .onDrive([p]) }
         return .new
+    }
+
+    /// An earlier JPEG / H.264 copy of this shot on the drive (see ConvertedCopy).
+    private func convertedCopy(of item: PhoneItem) -> String? {
+        guard let root = driveURL, item.date != .distantPast else { return nil }
+        if stemIndex == nil {
+            var idx = [String: [String]]()
+            for paths in onDrive.values { for p in paths { idx[ConvertedCopy.stem((p as NSString).lastPathComponent), default: []].append(p) } }
+            stemIndex = idx
+        }
+        guard let paths = stemIndex?[ConvertedCopy.stem(item.name)] else { return nil }
+        let cands = paths.map { p -> (rel: String, modified: Date) in
+            if let d = modifiedCache[p] { return (p, d) }
+            let d = (try? FileManager.default.attributesOfItem(atPath: root.appendingPathComponent(p).path)[.modificationDate] as? Date) ?? .distantPast
+            modifiedCache[p] = d
+            return (p, d)
+        }
+        return ConvertedCopy.match(taken: item.date, candidates: cands)
     }
 
     func item(_ id: Int) -> PhoneItem? { byId[id] }

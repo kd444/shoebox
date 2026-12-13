@@ -125,3 +125,15 @@ struct OrganizeMoveTests {
         #expect(drive.read("P/IMG_1_1.JPG") == "new")
     }
 }
+
+@Suite("Originals")
+struct OriginalsTests {
+    @Test func earlierConvertedCopyCountsAsImported() {
+        let taken = Date(timeIntervalSince1970: 1_780_000_000)
+        #expect(ConvertedCopy.stem("IMG_1234.HEIC") == ConvertedCopy.stem("img_1234.JPG"))
+        #expect(ConvertedCopy.match(taken: taken, candidates: [("a/IMG_1234.JPG", taken.addingTimeInterval(1))]) == "a/IMG_1234.JPG")
+        // Same number, different shot (iPhone numbering wraps): not a match.
+        #expect(ConvertedCopy.match(taken: taken, candidates: [("old/IMG_1234.JPG", taken.addingTimeInterval(-86_400 * 400))]) == nil)
+        #expect(ConvertedCopy.match(taken: .distantPast, candidates: [("a/IMG_1234.JPG", .distantPast)]) == nil)
+    }
+}

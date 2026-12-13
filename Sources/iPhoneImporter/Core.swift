@@ -176,6 +176,8 @@ final class PhoneService: NSObject, ObservableObject, ICDeviceBrowserDelegate, I
         cam.delegate = self
         deviceName = cam.name
         state = .connecting
+        // Without this, iOS hands over JPEG copies of HEIC photos and H.264 copies of HEVC videos.
+        cam.mediaPresentation = .originalAssets
         cam.requestOpenSession()
     }
     func deviceBrowser(_ browser: ICDeviceBrowser, didRemove device: ICDevice, moreGoing: Bool) {
@@ -183,7 +185,7 @@ final class PhoneService: NSObject, ObservableObject, ICDeviceBrowserDelegate, I
     }
     func device(_ device: ICDevice, didOpenSessionWithError error: Error?) {
         if let error { state = .failed("Couldn't open iPhone: \(error.localizedDescription)") }
-        else { state = .reading(0) }
+        else { (device as? ICCameraDevice)?.mediaPresentation = .originalAssets; state = .reading(0) }
     }
     func device(_ device: ICDevice, didCloseSessionWithError error: Error?) {}
     func didRemove(_ device: ICDevice) {
