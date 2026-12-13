@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/icon.png" width="128" alt="iPhone Importer icon"></p>
+<p align="center"><img src="docs/icon.png" width="128" alt="Shoebox icon"></p>
 
-<h1 align="center">iPhone Importer</h1>
+<h1 align="center">Shoebox</h1>
 
 <p align="center">
 A free Mac app that copies <b>only the new</b> photos and videos from your iPhone to any drive or folder,<br>
@@ -15,7 +15,7 @@ Image Capture only checks the folder you're importing into. Once you sort your p
 folders like `Trips/Goa` or `2026/December`, it can't tell what you already have, so you
 either copy thousands of files twice or miss some.
 
-iPhone Importer checks the **whole destination**. A photo counts as imported if it is anywhere on the drive,
+Shoebox checks the **whole destination**. A photo counts as imported if it is anywhere on the drive,
 in any folder. It shows you where each one is.
 
 ## Features
@@ -26,7 +26,7 @@ in any folder. It shows you where each one is.
 - **Any destination:** external drives, network drives, or any folder on your Mac.
 - **Preview:** press Space for Quick Look on photos and videos. Videos play inline. Arrow keys move through the grid. ⌘1 shows the grid, ⌘2 the list.
 - **Duplicate cleanup:** finds extra copies *on the destination*, checks them byte-for-byte, and moves the extras to a review folder or the Trash. You can undo it.
-- **Organize (⇧⌘O):** sorts photos and videos already on the destination into one layout, `Photos & Videos/2026/2026-05 - Grand Teton NP/Group photos/`. It sorts by the date taken and names folders after places (your home town is left out). Inside each folder, files are split into Photos, Group photos (found by counting faces on your Mac), Videos and Screenshots. You see a preview first, it never overwrites, it never moves movies or documents, and you can undo it. It can also organize new imports automatically. Place names are the only thing that goes online: one rough position per area goes to Apple Maps, and you can turn this off.
+- **Organize (⇧⌘O):** sorts photos and videos already on the destination into one layout, `Photos & Videos/2026/2026-05 - Grand Teton NP/Group photos/`. Choose what to organize (the entire drive, or specific folders at any depth, added with Add Folder… or dragged in from Finder, plus loose files at the top) and where the results go: into one folder (any folder on the drive, nested is fine), into year folders at the top of the drive, or inside each chosen folder. The choice is remembered per drive. Protected folders, system folders and folders you exclude are skipped, and inside a target folder only its date folders are re-sorted, so your own folders there stay put. It sorts by the date taken and names folders after places (your home town is left out). Inside each folder, files are split into Photos, Group photos (found by counting faces on your Mac), Videos and Screenshots. You see a preview first, it never overwrites, it never moves movies or documents, and you can undo it. It can also organize new imports automatically. Place names are the only thing that goes online: one rough position per area goes to Apple Maps, and you can turn this off.
 - **Light and dark mode**, native SwiftUI. Everything runs on your Mac, with no internet, account, or tracking.
 
 ## Quality: your originals, untouched
@@ -56,7 +56,7 @@ copies are still recognized as imported (same name, same moment taken), so they 
   - A file only counts as a duplicate when it is on the **destination more than once**. A photo on your iPhone and also on the drive is *imported*, not a duplicate.
   - Before moving anything, the contents are compared **byte-for-byte (SHA-256)**. Files that share a name and size but differ are left alone.
   - **Protected folders:** mark folders like your archive as protected, and nothing in them is ever moved.
-  - Extras go to a `Duplicates (iPhone Importer)` folder (keeping their original paths) or to the Trash. Nothing is deleted permanently.
+  - Extras go to a `Duplicates (Shoebox)` folder (keeping their original paths) or to the Trash. Nothing is deleted permanently.
   - **Undo Last Cleanup** puts everything back. Every move is logged in `.iphone-import/moves.tsv`.
 - **Tested:** the file-handling code has an automated test suite (`scripts/test.sh`).
 
@@ -66,8 +66,8 @@ copies are still recognized as imported (same name, same moment taken), so they 
 
 ### Option A: download (easiest)
 
-1. Download `iPhone-Importer-x.y.z.zip` from the [Releases](../../releases) page and double-click it to unzip.
-2. Drag **iPhone Importer** into your **Applications** folder.
+1. Download `Shoebox-x.y.z.zip` from the [Releases](../../releases) page and double-click it to unzip.
+2. Drag **Shoebox** into your **Applications** folder.
 3. The first time, **right-click the app → Open → Open**. If macOS still blocks it, go to
    **System Settings → Privacy & Security** and click **Open Anyway**.
    *(This happens because the app is free and isn't signed with a paid Apple Developer account. You only need to do it once.)*
@@ -76,9 +76,9 @@ copies are still recognized as imported (same name, same moment taken), so they 
 
 ```bash
 xcode-select --install            # one time: Apple's free Command Line Tools
-git clone https://github.com/kd444/iphone-importer.git
-cd iphone-importer
-scripts/build-app.sh              # builds build/iPhone Importer.app
+git clone https://github.com/kd444/shoebox.git
+cd shoebox
+scripts/build-app.sh              # builds build/Shoebox.app
 open build                        # drag the app into Applications
 ```
 
@@ -88,7 +88,7 @@ An app you build yourself doesn't trigger the Gatekeeper warning.
 
 1. **Quit Photos and Image Capture** so they don't hold on to the phone.
 2. Connect your iPhone with a cable, **unlock it**, and tap **Trust** if asked.
-3. Open iPhone Importer. Under **Import To**, pick a drive or choose **Add Location…** for any folder.
+3. Open Shoebox. Under **Import To**, pick a drive or choose **Add Location…** for any folder.
 4. The first scan of a big drive takes a few minutes. After that, it takes seconds.
 5. Click **Import N New**. Done. Next time, only the new photos are copied.
 
@@ -106,9 +106,9 @@ Developer folders (`node_modules`, `venv`, …), app bundles and hidden files ar
 ## Command-line version
 
 ```bash
-build/iphone-import status --drive "/Volumes/MyDrive" --show 20   # what's new? (copies nothing)
-build/iphone-import import --drive "/Volumes/MyDrive"             # import new items
-build/iphone-import import --drive "/Volumes/MyDrive" --dest "Phone Backups" --limit 500 --dry-run
+build/shoebox-cli status --drive "/Volumes/MyDrive" --show 20   # what's new? (copies nothing)
+build/shoebox-cli import --drive "/Volumes/MyDrive"             # import new items
+build/shoebox-cli import --drive "/Volumes/MyDrive" --dest "Phone Backups" --limit 500 --dry-run
 ```
 
 ## Limits
@@ -126,9 +126,9 @@ scripts/build-app.sh     # build the app and a release zip into build/
 swift tools/make-icon.swift icon.png   # redraw the icon
 ```
 
-Code layout: `Sources/iPhoneImporter/` holds the app. `Engine.swift` is the file logic: paths, duplicate cleanup, undo and JPEG conversion,
+Code layout: `Sources/Shoebox/` holds the app. `Engine.swift` is the file logic: paths, duplicate cleanup, undo and JPEG conversion,
 with no UI, so it's fully testable. `Core.swift` handles drive indexing and the iPhone connection (ImageCaptureCore).
-`Sources/iphone-import/` is the CLI, and `Tests/` holds the test suite.
+`Sources/shoebox-cli/` is the CLI, and `Tests/` holds the test suite.
 
 Ideas borrowed from other tools: date-based subfolders and a "safe while downloading" design from
 [Rapid Photo Downloader](https://damonlynch.net/rapid/features.html), an "Unknown Date" folder for undated files from
@@ -137,3 +137,7 @@ Ideas borrowed from other tools: date-based subfolders and a "safe while downloa
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+---
+
+Shoebox is not affiliated with Apple. iPhone is a trademark of Apple Inc., registered in the U.S. and other countries.

@@ -23,11 +23,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @main
-struct iPhoneImporterApp: App {
+struct ShoeboxApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
     var body: some Scene {
-        WindowGroup("iPhone Importer") {
+        WindowGroup("Shoebox") {
             ContentView()
                 .environmentObject(model)
                 .frame(minWidth: 1000, minHeight: 640)
@@ -115,7 +115,7 @@ struct ContentView: View {
                     .background(.regularMaterial, in: Capsule()).padding(16)
             }
         }
-        .navigationTitle(model.phone.deviceName ?? "iPhone Importer")
+        .navigationTitle(model.phone.deviceName ?? "Shoebox")
         .navigationSubtitle(subtitle)
         .searchable(text: $model.search, placement: .toolbar, prompt: "File name")
         .toolbar { phoneToolbar }

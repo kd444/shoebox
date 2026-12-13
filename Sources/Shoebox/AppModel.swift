@@ -220,8 +220,8 @@ final class AppModel: ObservableObject {
         refreshVolumes()
         if drivePath.isEmpty || !FileManager.default.isWritableFile(atPath: drivePath),
            let v = volumes.first { drivePath = v.path } else { loadDrive() }
-        // Testing switch: IPHONE_IMPORTER_NO_PHONE=1 leaves the iPhone alone (e.g. while Image Capture uses it).
-        if ProcessInfo.processInfo.environment["IPHONE_IMPORTER_NO_PHONE"] == nil { phone.start() }
+        // Testing switch: SHOEBOX_NO_PHONE=1 leaves the iPhone alone (e.g. while Image Capture uses it).
+        if ProcessInfo.processInfo.environment["SHOEBOX_NO_PHONE"] == nil { phone.start() }
         let nc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification] {
             nc.publisher(for: n).sink { [weak self] _ in
@@ -348,7 +348,7 @@ final class AppModel: ObservableObject {
 
     func item(_ id: Int) -> PhoneItem? { byId[id] }
 
-    static func topFolder(_ rel: String) -> String { iPhoneImporter.topFolder(rel) }
+    static func topFolder(_ rel: String) -> String { Shoebox.topFolder(rel) }
 
     func rebuild() {
         knownPaths = Set(onDrive.values.joined())
@@ -432,7 +432,7 @@ final class AppModel: ObservableObject {
             return done(u)
         }
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("iPhoneImporter/Preview/\(it.key.replacingOccurrences(of: "|", with: "_"))", isDirectory: true)
+            .appendingPathComponent("Shoebox/Preview/\(it.key.replacingOccurrences(of: "|", with: "_"))", isDirectory: true)
         let target = dir.appendingPathComponent(it.name)
         if FileManager.default.fileExists(atPath: target.path) { return done(target) }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -468,7 +468,7 @@ final class AppModel: ObservableObject {
         guard !fresh.isEmpty, let root = driveURL else { return }
         // Safety: make sure the destination is writable and has room before copying anything.
         guard FileManager.default.isWritableFile(atPath: root.path) else {
-            alert = "Can't write to \(driveName). Check that it isn't read-only and that iPhone Importer has access to it (System Settings → Privacy & Security → Files and Folders)."
+            alert = "Can't write to \(driveName). Check that it isn't read-only and that Shoebox has access to it (System Settings → Privacy & Security → Files and Folders)."
             return
         }
         let needed = fresh.reduce(Int64(0)) { $0 + $1.size } + queue.reduce(Int64(0)) { $0 + $1.0.size }

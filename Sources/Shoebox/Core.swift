@@ -13,8 +13,8 @@ let videoExts: Set<String> = ["MOV", "MP4", "M4V", "AVI", "3GP", "MTS", "M2TS", 
 
 func human(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
 
-let duplicatesFolderName = "Duplicates (iPhone Importer)"
-let skipDirNames: Set<String> = ["System Volume Information", "$RECYCLE.BIN", "RECYCLER", duplicatesFolderName,
+let duplicatesFolderName = "Duplicates (Shoebox)"
+let skipDirNames: Set<String> = ["System Volume Information", "$RECYCLE.BIN", "RECYCLER", duplicatesFolderName, "Duplicates (iPhone Importer)",
                                   // developer folders: huge, never hold phone photos
                                   "node_modules", "venv", "site-packages", "__pycache__", "Pods", "DerivedData", "bower_components"]
 let skipDirExts: Set<String> = ["app", "photoslibrary", "framework", "bundle", "xcodeproj", "xcassets", "pkg", "plugin", "kext"]

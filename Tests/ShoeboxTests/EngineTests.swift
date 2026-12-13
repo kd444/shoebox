@@ -2,7 +2,7 @@ import Testing
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
-@testable import iPhoneImporter
+@testable import Shoebox
 
 // MARK: - Helpers
 
@@ -10,7 +10,7 @@ import UniformTypeIdentifiers
 final class TempDrive {
     let root: URL
     init() throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("iphone-importer-tests-\(UUID().uuidString)", isDirectory: true)
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("shoebox-tests-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     }
     deinit { try? FileManager.default.removeItem(at: root) }

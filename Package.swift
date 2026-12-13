@@ -2,16 +2,16 @@
 import PackageDescription
 
 let package = Package(
-    name: "iPhoneImporter",
+    name: "Shoebox",
     platforms: [.macOS(.v14)],
     targets: [
         // The Mac app (SwiftUI). Built into an .app bundle by scripts/build-app.sh.
-        .executableTarget(name: "iPhoneImporter", path: "Sources/iPhoneImporter",
+        .executableTarget(name: "Shoebox", path: "Sources/Shoebox",
                           swiftSettings: [.unsafeFlags(["-swift-version", "5"])]),
         // Command-line version.
-        .executableTarget(name: "iphone-import", path: "Sources/iphone-import",
+        .executableTarget(name: "shoebox-cli", path: "Sources/shoebox-cli",
                           swiftSettings: [.unsafeFlags(["-swift-version", "5"])]),
-        .testTarget(name: "iPhoneImporterTests", dependencies: ["iPhoneImporter"], path: "Tests/iPhoneImporterTests",
+        .testTarget(name: "ShoeboxTests", dependencies: ["Shoebox"], path: "Tests/ShoeboxTests",
                     swiftSettings: [.unsafeFlags(["-swift-version", "5"])]),
     ]
 )

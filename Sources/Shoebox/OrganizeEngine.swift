@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 
 // Organize: sorts photos and videos already on the destination into one layout,
 //   <Target>/<Year>/<Year-Month - Place, Place>/<Photos | Group photos | Videos | Screenshots>/
+// where <Target> is one folder, the top of the drive, or each chosen folder itself (in place).
 // Pure planning lives in OrganizePlanner so it can be unit-tested. Safety rules:
 //   • Never overwrites: a clash gets a numbered name (IMG_0001_1.HEIC).
 //   • Only photos and videos move. Movies (MKV, AVI, WEBM) and every other file stay where they are.
@@ -51,7 +52,17 @@ enum OrganizeCategory: String, CaseIterable, Codable {
     }
 }
 
+/// Where organized files end up.
+enum OrganizeDestination: String, CaseIterable, Codable, Identifiable {
+    case oneFolder      // <targetFolder>/2026/…
+    case driveTop       // 2026/… directly at the top of the drive
+    case inPlace        // each chosen folder gets its own 2026/… inside it
+    var id: String { rawValue }
+}
+
 struct OrganizeOptions: Equatable {
+    var destination: OrganizeDestination = .oneFolder
+    /// For `.oneFolder`: a path relative to the drive, may be nested ("Media/Photos & Videos").
     var targetFolder = "Photos & Videos"
     var layout: FolderLayout = .yearMonth
     var splitByType = true
@@ -132,34 +143,83 @@ enum OrganizePlanner {
         return s
     }
 
+    /// A typed folder path, tidied: no leading/trailing slashes or spaces, no "." parts.
+    /// Nil if it tries to leave the drive ("..") or is absolute.
+    static func cleanPath(_ s: String) -> String? {
+        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.hasPrefix("/") || t.hasPrefix("~") { return nil }
+        var parts = [String]()
+        for p in t.split(separator: "/") {
+            let c = p.trimmingCharacters(in: .whitespaces)
+            if c.isEmpty || c == "." { continue }
+            if c == ".." { return nil }
+            parts.append(c)
+        }
+        return parts.joined(separator: "/")
+    }
+
+    /// Whether `rel` is `folder` or inside it ("" is the whole drive).
+    static func isInside(_ rel: String, _ folder: String) -> Bool {
+        folder.isEmpty || rel == folder || rel.hasPrefix(folder + "/")
+    }
+
+    /// The folder a file's year folders go into ("" = the top of the drive).
+    /// - roots: the folders being organized; for `.inPlace` a file goes into the deepest one that holds it
+    ///   ("" holds only loose files at the top). A file outside them all stays in its top-level folder.
+    static func targetRoot(for rel: String, options o: OrganizeOptions, roots: [String]) -> String {
+        switch o.destination {
+        case .oneFolder: return cleanPath(o.targetFolder) ?? o.targetFolder
+        case .driveTop: return ""
+        case .inPlace:
+            let holders = roots.filter { $0.isEmpty ? !rel.contains("/") : rel.hasPrefix($0 + "/") }
+            return holders.max(by: { $0.count < $1.count }) ?? topFolder(rel)
+        }
+    }
+
+    /// Every folder that year folders can be made in, for this choice of destination.
+    static func targetRoots(options o: OrganizeOptions, roots: [String]) -> [String] {
+        switch o.destination {
+        case .oneFolder: return [cleanPath(o.targetFolder) ?? o.targetFolder]
+        case .driveTop: return [""]
+        case .inPlace: return Array(Set(roots)).sorted()
+        }
+    }
+
     /// Plans every move.
-    /// - existingFolders: date folders already in the target, keyed by date path ("2026/2026-05"), so new
-    ///   photos join "2026-05 - Grand Teton NP" instead of starting a second folder for the same month.
+    /// - roots: the folders being organized ("" = loose files at the top). Only used by `.inPlace`.
+    /// - existingFolders: date folders already in each target, keyed by target ("" = top of the drive), then by
+    ///   date path ("2026/2026-05"), so new photos join "2026-05 - Grand Teton NP" instead of starting a second one.
     /// - knownHome: home found on an earlier, bigger run; used when these files alone can't tell (one trip).
     /// - exists: whether a relative path is already taken on the drive (case-insensitive file systems).
     static func plan(_ infos: [MediaInfo], places: [String: String], options o: OrganizeOptions,
-                     existingFolders: [String: String] = [:], knownHome: String? = nil,
+                     roots: [String] = [], existingFolders: [String: [String: String]] = [:], knownHome: String? = nil,
                      exists: (String) -> Bool = { _ in false }) -> [OrganizeMove] {
         let home = o.placeNames && o.skipHomePlace ? (homePlace(infos, places: places) ?? knownHome) : nil
         let mains = infos.filter { $0.kind != .sidecar }
+        var targetOf = [String: String]()
+        for m in infos { targetOf[m.rel] = targetRoot(for: m.rel, options: o, roots: roots) }
 
-        // Folder name for each date path.
+        // Folder name for each (target, date path): each target names its own months.
         var groups = [String: [MediaInfo]]()
-        for m in mains { if let d = datePath(m.date, layout: o.layout) { groups[d, default: []].append(m) } }
+        for m in mains {
+            if let d = datePath(m.date, layout: o.layout) { groups["\(targetOf[m.rel] ?? "")\n\(d)", default: []].append(m) }
+        }
         var folderFor = [String: String]()
-        for (d, items) in groups {
-            if let existing = existingFolders[d] { folderFor[d] = existing; continue }
+        for (key, items) in groups {
+            let t = String(key[..<key.firstIndex(of: "\n")!]), d = String(key[key.index(after: key.firstIndex(of: "\n")!)...])
+            if let existing = existingFolders[t]?[d] { folderFor[key] = existing; continue }
             var name = d
             if o.placeNames, d != unknownDate, let l = label(for: items, places: places, home: home) {
                 let parts = d.split(separator: "/").map(String.init)
                 name = (parts.dropLast() + ["\(parts.last!) - \(sanitize(l))"]).joined(separator: "/")
             }
-            folderFor[d] = name
+            folderFor[key] = name
         }
 
         func dir(_ m: MediaInfo, as cat: OrganizeCategory? = nil) -> String {
-            var parts = [o.targetFolder]
-            if let d = datePath(m.date, layout: o.layout) { parts.append(folderFor[d] ?? d) }
+            let t = targetOf[m.rel] ?? ""
+            var parts = [t]
+            if let d = datePath(m.date, layout: o.layout) { parts.append(folderFor["\(t)\n\(d)"] ?? d) }
             if o.splitByType { parts.append((cat ?? category(m, minFaces: o.groupMinFaces)).rawValue) }
             return parts.filter { !$0.isEmpty }.joined(separator: "/")
         }
@@ -168,12 +228,13 @@ enum OrganizePlanner {
         var moves = [OrganizeMove]()
         func add(_ from: String, toDir d: String) {
             let name = (from as NSString).lastPathComponent
-            var to = "\(d)/\(name)"
+            var to = d.isEmpty ? name : "\(d)/\(name)"
             if to == from { taken.insert(to.lowercased()); return }
             let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
             var n = 1
             while taken.contains(to.lowercased()) || (exists(to) && to.lowercased() != from.lowercased()) {
-                to = "\(d)/\(ext.isEmpty ? "\(base)_\(n)" : "\(base)_\(n).\(ext)")"
+                let numbered = ext.isEmpty ? "\(base)_\(n)" : "\(base)_\(n).\(ext)"
+                to = d.isEmpty ? numbered : "\(d)/\(numbered)"
                 n += 1
             }
             taken.insert(to.lowercased())
@@ -196,6 +257,91 @@ enum OrganizePlanner {
 
     static func sanitize(_ s: String) -> String {
         s.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+    }
+}
+
+// MARK: - What to organize
+
+/// The user's choice of what to organize on a drive.
+struct OrganizeScope: Codable, Equatable {
+    var entireDrive = false
+    /// Chosen folders (paths relative to the drive, any depth). Used when `entireDrive` is off.
+    var folders: [String] = []
+    /// Photos and videos lying loose at the top of the drive.
+    var includeLoose = true
+    /// Folders never entered (paths relative to the drive, any depth).
+    var excluded: [String] = []
+}
+
+enum OrganizeScanner {
+    static func isDateFolder(_ name: String) -> Bool {
+        name == OrganizePlanner.unknownDate || name.range(of: #"^\d{4}(-\d{2})?"#, options: .regularExpression) != nil
+    }
+
+    /// System, app and developer folders that never hold camera files.
+    static func isSkippedFolder(_ name: String) -> Bool {
+        name.hasPrefix(".") || skipDirNames.contains(name) || skipDirExts.contains((name as NSString).pathExtension.lowercased())
+    }
+
+    /// Visible, non-system folders at the top of the drive, sorted like Finder.
+    static func topLevelFolders(root: URL) -> [String] {
+        let kids = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                                                                  options: [.skipsHiddenFiles])) ?? []
+        return kids.filter { u in
+            let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            return v?.isDirectory == true && v?.isSymbolicLink != true && !isSkippedFolder(u.lastPathComponent)
+        }.map(\.lastPathComponent).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
+    /// Chosen folders with nested ones dropped (organizing "Trips" already covers "Trips/Japan").
+    static func outermost(_ folders: [String]) -> [String] {
+        let clean = Set(folders.compactMap(OrganizePlanner.cleanPath).filter { !$0.isEmpty })
+        return clean.filter { f in !clean.contains { $0 != f && OrganizePlanner.isInside(f, $0) } }.sorted()
+    }
+
+    /// Whether a folder is off limits: excluded by the user, or under a protected top-level folder.
+    static func isBlocked(_ rel: String, excluded: [String], protected: Set<String>) -> Bool {
+        if let top = rel.split(separator: "/").first, protected.contains(String(top)) { return true }
+        return excluded.contains { !$0.isEmpty && OrganizePlanner.isInside(rel, $0) }
+    }
+
+    /// Lists every file to organize (photos and videos, with their sidecars) and counts the other files left alone.
+    /// Safety: protected and excluded folders are never entered, nor system, hidden or app folders. Inside a target
+    /// folder only its date folders are re-sorted, so your own folders there (Drone, Albums…) stay as they are.
+    /// The top of the drive is never treated that way: what's there is organized only if you chose it.
+    /// For `.inPlace` the chosen folders are the targets and are organized whole.
+    static func candidates(root: URL, scope: OrganizeScope, options: OrganizeOptions,
+                           protected: Set<String>, fm: FileManager = .default) -> (files: [String], skipped: Int) {
+        var out = [String](), skipped = 0
+        let excluded = scope.excluded.compactMap(OrganizePlanner.cleanPath)
+        if scope.includeLoose && !protected.contains("") {
+            for n in (try? fm.contentsOfDirectory(atPath: root.path)) ?? [] where !n.hasPrefix(".") {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: root.appendingPathComponent(n).path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                if isOrganizable(n) { out.append(n) } else { skipped += 1 }
+            }
+        }
+        let starts = (scope.entireDrive ? topLevelFolders(root: root) : outermost(scope.folders))
+            .filter { !isBlocked($0, excluded: excluded, protected: protected) }
+        let dateOnly: Set<String> = options.destination == .oneFolder
+            ? Set(OrganizePlanner.targetRoots(options: options, roots: []).filter { !$0.isEmpty }) : []
+        var stack = starts
+        while let rel = stack.popLast() {
+            let url = root.appendingPathComponent(rel, isDirectory: true)
+            guard let kids = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                                                         options: [.skipsHiddenFiles]) else { continue }
+            for k in kids {
+                let v = try? k.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                if v?.isSymbolicLink == true { continue }
+                let name = k.lastPathComponent, childRel = "\(rel)/\(name)"
+                if v?.isDirectory == true {
+                    if isSkippedFolder(name) || isBlocked(childRel, excluded: excluded, protected: protected) { continue }
+                    if dateOnly.contains(rel) && !isDateFolder(name) { continue }
+                    stack.append(childRel)
+                } else if isOrganizable(name) { out.append(childRel) } else { skipped += 1 }
+            }
+        }
+        return (out.sorted(), skipped)
     }
 }
 
@@ -391,6 +537,8 @@ struct OrganizeResult: Equatable { var moved = 0, errors = 0 }
 struct Organizer {
     let root: URL
     var fm = FileManager.default
+    /// Folders that are never removed even when emptied (the folders you chose and the targets).
+    var keep: Set<String> = []
     var logURL: URL { root.appendingPathComponent(".iphone-import/organize.tsv") }
 
     func run(_ moves: [OrganizeMove], progress: ((Int, OrganizeResult) -> Void)? = nil,
@@ -456,10 +604,11 @@ struct Organizer {
         if fm.fileExists(atPath: a.path), !fm.fileExists(atPath: b.path) { try? fm.moveItem(at: a, to: b) }
     }
 
-    /// Removes folders left empty (ignoring ._ and .DS_Store helpers), walking up but never past the top level.
+    /// Removes folders left empty (ignoring ._ and .DS_Store helpers), walking up but never past the top level
+    /// and never removing a folder in `keep`.
     func removeEmptyFolders(from relDir: String) {
         var d = relDir
-        while !d.isEmpty && d != "." {
+        while !d.isEmpty && d != "." && !keep.contains(d) {
             let url = root.appendingPathComponent(d, isDirectory: true)
             guard let kids = try? fm.contentsOfDirectory(atPath: url.path),
                   kids.allSatisfy({ $0.hasPrefix("._") || $0 == ".DS_Store" }) else { return }

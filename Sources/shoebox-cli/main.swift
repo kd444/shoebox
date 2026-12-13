@@ -1,4 +1,4 @@
-// iphone-import: copy only the iPhone photos/videos that aren't already
+// shoebox-cli: copy only the iPhone photos/videos that aren't already
 // somewhere on the destination drive, no matter which folder they were moved to.
 //
 // "Already imported" = the same file name + byte size exists anywhere on the
@@ -22,9 +22,9 @@ struct Options {
 func usage() -> Never {
     print("""
     usage:
-      iphone-import status --drive <volume>          show how many phone items are new
-      iphone-import import --drive <volume> [--dest <folder>] [--dry-run] [--limit N]
-      iphone-import scan   --drive <volume>          index the drive only (no phone needed)
+      shoebox-cli status --drive <volume>          show how many phone items are new
+      shoebox-cli import --drive <volume> [--dest <folder>] [--dry-run] [--limit N]
+      shoebox-cli scan   --drive <volume>          index the drive only (no phone needed)
 
     --drive   the external drive, e.g. "/Volumes/MyDrive"
     --dest    folder on the drive for new imports (default "iPhone Imports");
