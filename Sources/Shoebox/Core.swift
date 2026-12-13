@@ -240,7 +240,8 @@ final class PhoneService: NSObject, ObservableObject, ICDeviceBrowserDelegate, I
 final class Thumbnails {
     static let shared = Thumbnails()
     private let cache = NSCache<NSString, NSImage>()
-    init() { cache.countLimit = 3000 }
+    init() { cache.countLimit = 3000; cache.totalCostLimit = 200_000_000 }   // ~200 MB of decoded pixels
+    func purge() { cache.removeAllObjects() }
 
     func cached(_ key: String) -> NSImage? { cache.object(forKey: key as NSString) }
 
@@ -249,9 +250,15 @@ final class Thumbnails {
         return await withCheckedContinuation { cont in
             file.thumbnailData { data in
                 let img = data.flatMap { NSImage(data: $0) }
-                if let img { self.cache.setObject(img, forKey: key as NSString) }
+                if let img { self.cache.setObject(img, forKey: key as NSString, cost: imageCost(img)) }
                 cont.resume(returning: img)
             }
         }
     }
+}
+
+/// Approximate memory an image takes once drawn (pixels × 4 bytes).
+func imageCost(_ img: NSImage) -> Int {
+    let px = img.representations.map { $0.pixelsWide * $0.pixelsHigh }.max() ?? 0
+    return max(px, Int(img.size.width * img.size.height)) * 4
 }

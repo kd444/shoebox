@@ -359,7 +359,8 @@ final class OrganizeModel: ObservableObject {
             let lock = NSLock()
             var done = 0, last = Date.distantPast
             DispatchQueue.main.async { if gen == self.generation { self.phase = .reading(done: 0, total: files.count) } }
-            DispatchQueue.concurrentPerform(iterations: files.count) { i in
+            // A few readers at a time: external drives (especially spinning ones) slow down with more.
+            boundedConcurrentForEach(files.count, workers: 3) { i in
                 if self.cancelled { return }
                 let url = root.appendingPathComponent(files[i])
                 let key = MediaInfoCache.key(url)

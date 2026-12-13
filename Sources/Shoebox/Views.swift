@@ -85,7 +85,7 @@ struct ContentView: View {
             }
         }
         .quickLookPreview($model.previewURL)
-        .alert("Can't import", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
+        .alert("Shoebox", isPresented: Binding(get: { model.alert != nil }, set: { if !$0 { model.alert = nil } })) {
             Button("OK") { model.alert = nil }
         } message: { Text(model.alert ?? "") }
     }
@@ -313,15 +313,23 @@ struct SummaryBar: View {
         VStack(alignment: .leading, spacing: 8) {
             if let j = model.job, !j.finished {
                 HStack {
-                    Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
-                    Text("Importing \(min(j.done + j.failed + j.skipped + 1, j.total).formatted()) of \(j.total.formatted())").fontWeight(.semibold)
+                    Image(systemName: j.paused ? "pause.circle.fill" : "arrow.down.circle.fill")
+                        .foregroundStyle(j.paused ? Color.orange : Color.accentColor)
+                    Text(j.paused ? (j.currentName.isEmpty ? "Paused" : "Pausing after this file…")
+                                  : "Importing \(min(j.done + j.failed + j.skipped + 1, j.total).formatted()) of \(j.total.formatted())")
+                        .fontWeight(.semibold)
                     Text(j.currentName).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    Text("\(human(j.bytesDone)) of \(human(j.bytesTotal)) · \(human(Int64(j.rate)))/s · \(j.etaText)")
+                    Text("\(human(j.bytesDone)) of \(human(j.bytesTotal))" + (j.paused ? "" : " · \(human(Int64(j.rate)))/s · \(j.etaText)"))
                         .foregroundStyle(.secondary).monospacedDigit()
+                    if j.paused {
+                        Button { model.resumeImport() } label: { Label("Resume", systemImage: "play.fill") }
+                    } else {
+                        Button { model.pauseImport() } label: { Label("Pause", systemImage: "pause.fill") }
+                    }
                     Button("Stop", role: .cancel) { model.stop() }
                 }
-                ProgressView(value: j.fraction).progressViewStyle(.linear)
+                ProgressView(value: j.fraction).progressViewStyle(.linear).tint(j.paused ? .orange : .accentColor)
             } else {
                 HStack(alignment: .firstTextBaseline) {
                     if c.total == 0 {

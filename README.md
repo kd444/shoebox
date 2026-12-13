@@ -63,6 +63,19 @@ copies are still recognized as imported (same name, same moment taken), so they 
   - Extras go to a `Duplicates (Shoebox)` folder (keeping their original paths) or to the Trash. Nothing is deleted permanently.
   - **Undo Last Cleanup** puts everything back. Every move is logged in `.iphone-import/moves.tsv`.
 - **Tested:** the file-handling code has an automated test suite (`scripts/test.sh`).
+- **Pause, Resume, Stop:** imports and duplicate cleanups can be paused or stopped at any point. Stopping finishes the file in hand and leaves the rest untouched, and everything done so far can still be undone.
+- **Keeps the organized copy:** when it picks which duplicate to keep, a copy in a sorted folder (e.g. `Photos/2025/2025-11 - Trip`) wins over one in Downloads, "untitled folder", "New Folder With Items" or a review folder.
+
+## Built to stay light
+
+Big libraries (tens of thousands of files, hundreds of GB) shouldn't slow your Mac down:
+
+- **Constant memory.** Files are checked in 4 MB pieces, each freed right away, so checking 100 GB uses about 10 MB of memory. Organize frees memory after every file.
+- **Doesn't crowd out other apps.** Big reads bypass macOS's file cache, so a long cleanup doesn't push your other apps out of memory.
+- **Memory guard.** If macOS reports memory is running low, Shoebox empties its caches, and if it's critical, pauses running jobs and tells you. It also pauses itself if it ever uses more than a quarter of your Mac's memory.
+- **Gentle on drives.** It reads a few files at a time, not dozens. Spinning external disks get slower with too many parallel reads.
+- **Capped caches.** Thumbnails are held in size-limited caches that macOS can reclaim, and previews fetched from the iPhone are capped at 2 GB, oldest removed first.
+- **Keeps the Mac awake** during imports and cleanups, so a long job isn't cut short by sleep.
 
 ## Install
 

@@ -68,12 +68,41 @@ func chooseKeeper(paths: [String], override: String? = nil, preferredFolder: Str
     precondition(!paths.isEmpty)
     if let o = override, paths.contains(o) { return o }
     if let p = paths.sorted().first(where: { protected.contains(topFolder($0)) }) { return p }
-    if let pf = preferredFolder, let p = paths.sorted().first(where: { topFolder($0) == pf }) { return p }
-    return paths.sorted { a, b in
-        let fa = a.contains("/"), fb = b.contains("/")
-        if fa != fb { return fa }
-        return a.count != b.count ? a.count < b.count : a < b
-    }[0]
+    if let pf = preferredFolder, let p = paths.sorted(by: keeperOrder).first(where: { topFolder($0) == pf }) { return p }
+    return paths.sorted(by: keeperOrder)[0]
+}
+
+/// Folder names that mean "not sorted yet": Downloads, untitled folder, New Folder With Items, review
+/// and duplicate folders, copies, temp. A copy in any of these loses to one in a real, organized folder.
+private let messyPhrases = ["download", "untitled", "new folder", "duplicate", "to review", "to sort", "unsorted"]
+private let messyWords: Set<String> = ["copy", "copies", "temp", "tmp", "trash", "misc", "backup"]
+
+/// How many folders in the path look unsorted (0 = organized).
+func messiness(_ path: String) -> Int {
+    path.split(separator: "/").dropLast().reduce(0) { n, c in
+        let s = c.lowercased()
+        let words = Set(s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+        let messy = messyPhrases.contains { s.contains($0) } || !words.isDisjoint(with: messyWords)
+        return n + (messy ? 1 : 0)
+    }
+}
+
+/// A folder named like a year or a date ("2025", "2025-11 - Death Valley") means a sorted library.
+func isDateOrganized(_ path: String) -> Bool {
+    path.split(separator: "/").dropLast().contains { c in
+        c.count >= 4 && c.prefix(4).allSatisfy(\.isNumber) && (c.hasPrefix("19") || c.hasPrefix("20"))
+    }
+}
+
+/// Best copy first: fewest unsorted folders, then date-organized, then inside a folder, then shortest path.
+func keeperOrder(_ a: String, _ b: String) -> Bool {
+    let ma = messiness(a), mb = messiness(b)
+    if ma != mb { return ma < mb }
+    let da = isDateOrganized(a), db = isDateOrganized(b)
+    if da != db { return da }
+    let fa = a.contains("/"), fb = b.contains("/")
+    if fa != fb { return fa }
+    return a.count != b.count ? a.count < b.count : a < b
 }
 
 // MARK: - Duplicate cleanup (verify, move, undo)
@@ -91,6 +120,8 @@ struct CleanupResult: Equatable {
     var errors = 0
     var identicalSets = Set<String>()
     var differingSets = Set<String>()
+    var setsDone = 0
+    var stopped = false            // the user pressed Stop: the rest was left as it was
 }
 
 struct DuplicateCleaner {
@@ -101,18 +132,43 @@ struct DuplicateCleaner {
     var logURL: URL { stateDir.appendingPathComponent("moves.tsv") }
     var reviewFolder: URL { root.appendingPathComponent(duplicatesFolderName, isDirectory: true) }
 
-    func run(_ plans: [CleanupPlan], toTrash: Bool, protected: Set<String> = [],
+    /// Bytes `run` will read to verify these plans (every copy, keeper included, except protected ones).
+    static func bytesToCheck(_ plans: [CleanupPlan], sizes: [String: Int64], protected: Set<String> = []) -> Int64 {
+        plans.reduce(0) { t, p in
+            t + Int64(p.paths.filter { $0 == p.keeper || !protected.contains(topFolder($0)) }.count) * (sizes[p.id] ?? 0)
+        }
+    }
+
+    /// - control: pause/resume/stop. Pausing can happen mid-file while checking; it never happens between
+    ///   moving a file and logging the move. After Stop, the sets not yet reached are left untouched.
+    /// - checking: called with the file being read and the bytes read since the last call.
+    func run(_ plans: [CleanupPlan], toTrash: Bool, protected: Set<String> = [], control: JobControl? = nil,
+             checking: ((String, Int) -> Void)? = nil,
              progress: ((Int, CleanupResult) -> Void)? = nil) -> CleanupResult {
         let batch = ISO8601DateFormatter().string(from: Date()) + "-" + UUID().uuidString.prefix(6)
         var r = CleanupResult()
+        func hash(_ rel: String) -> SHA256.Digest? {
+            let name = (rel as NSString).lastPathComponent
+            return sha256(root.appendingPathComponent(rel)) { n in
+                checking?(name, n)
+                return control?.checkpoint() ?? true
+            }
+        }
         for (i, plan) in plans.enumerated() {
-            defer { progress?(i + 1, r) }
-            guard let keepHash = sha256(root.appendingPathComponent(plan.keeper)) else { r.errors += 1; continue }
+            if let control, !control.checkpoint() { r.stopped = true; break }
+            // (each hash already releases its memory per chunk; see sha256)
+            defer { r.setsDone = r.stopped ? i : i + 1; progress?(r.setsDone, r) }   // a set stopped midway isn't "done"
+            guard let keepHash = hash(plan.keeper) else {
+                if control?.isCancelled == true { r.stopped = true; break }
+                r.errors += 1; continue
+            }
             var allSame = true
             for p in plan.paths where p != plan.keeper {
                 if protected.contains(topFolder(p)) { r.protectedSkipped += 1; continue }
                 let src = root.appendingPathComponent(p)
-                guard sha256(src) == keepHash else { allSame = false; r.differentContents += 1; continue }
+                let h = hash(p)
+                if control?.isCancelled == true { r.stopped = true; break }
+                guard h == keepHash else { allSame = false; r.differentContents += 1; continue }
                 do {
                     let dest: URL
                     if toTrash {
@@ -131,6 +187,7 @@ struct DuplicateCleaner {
                     r.moved += 1
                 } catch { r.errors += 1 }
             }
+            if r.stopped { break }
             if allSame { r.identicalSets.insert(plan.id) } else { r.differingSets.insert(plan.id) }
         }
         return r
@@ -178,12 +235,44 @@ struct DuplicateCleaner {
     }
 }
 
-func sha256(_ url: URL) -> SHA256.Digest? {
+/// SHA-256 of a file, read in 4 MB chunks. `eachChunk` is called after every chunk with its size; return
+/// false from it to give up (the result is then nil, which callers treat as "don't touch this file").
+func sha256(_ url: URL, eachChunk: ((Int) -> Bool)? = nil) -> SHA256.Digest? {
     guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
     defer { try? h.close() }
+    _ = fcntl(h.fileDescriptor, F_NOCACHE, 1)   // read once, don't fill the Mac's file cache with it
+    var cancelled = false
     var hasher = SHA256()
-    while let chunk = try? h.read(upToCount: 4 << 20), !chunk.isEmpty { hasher.update(data: chunk) }
-    return hasher.finalize()
+    // Each chunk is released as soon as it's hashed. Without the pool, chunks read on a background thread
+    // pile up until the whole job ends: 50 GB checked meant 50 GB of memory (seen in v1.0).
+    while true {
+        let keepGoing: Bool = autoreleasepool {
+            guard let chunk = try? h.read(upToCount: 4 << 20), !chunk.isEmpty else { return false }
+            hasher.update(data: chunk)
+            if let eachChunk, !eachChunk(chunk.count) { cancelled = true; return false }
+            return true
+        }
+        if !keepGoing { break }
+    }
+    return cancelled ? nil : hasher.finalize()
+}
+
+/// Pause, resume and stop for a long-running job, safe to use from any thread.
+/// The worker calls `checkpoint()` at safe points; it blocks there while paused.
+final class JobControl: @unchecked Sendable {
+    private let cond = NSCondition()
+    private var paused = false, cancelled = false
+    var isPaused: Bool { cond.lock(); defer { cond.unlock() }; return paused }
+    var isCancelled: Bool { cond.lock(); defer { cond.unlock() }; return cancelled }
+    func pause() { cond.lock(); paused = true; cond.unlock() }
+    func resume() { cond.lock(); paused = false; cond.broadcast(); cond.unlock() }
+    func cancel() { cond.lock(); cancelled = true; paused = false; cond.broadcast(); cond.unlock() }
+    /// Waits while paused. Returns false once the job has been stopped.
+    func checkpoint() -> Bool {
+        cond.lock(); defer { cond.unlock() }
+        while paused && !cancelled { cond.wait() }
+        return !cancelled
+    }
 }
 
 func appendText(_ s: String, to url: URL) {

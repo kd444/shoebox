@@ -106,6 +106,7 @@ struct ImportJob {
     var currentSize: Int64 = 0
     var started = Date()
     var finished = false
+    var paused = false
     var interruption: String?      // why the import stopped early (phone or drive unplugged)
 
     var fraction: Double {
@@ -176,6 +177,7 @@ final class AppModel: ObservableObject {
     private var current: (item: PhoneItem, token: UUID)?
     private var sleepActivity: NSObjectProtocol?
     static weak var shared: AppModel?
+    private var memoryGuard: MemoryGuard?
     private var bag = Set<AnyCancellable>()
 
     var driveURL: URL? { drivePath.isEmpty ? nil : URL(fileURLWithPath: drivePath) }
@@ -208,6 +210,8 @@ final class AppModel: ObservableObject {
         phone.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         phone.$files.receive(on: RunLoop.main).sink { [weak self] in self?.setFiles($0) }.store(in: &bag)
         AppModel.shared = self
+        DispatchQueue.global(qos: .utility).async { PreviewCache.trim() }
+        memoryGuard = MemoryGuard { [weak self] event in self?.handleMemory(event) }
         // iPhone unplugged or locked mid-import: stop cleanly instead of failing item after item.
         phone.$state.receive(on: RunLoop.main).sink { [weak self] st in
             guard let self, self.isImporting else { return }
@@ -433,6 +437,24 @@ final class AppModel: ObservableObject {
 
     var selectedNew: [PhoneItem] { selection.compactMap { byId[$0] }.filter { !status($0).isImported } }
 
+    // MARK: Memory safety
+
+    private func handleMemory(_ event: MemoryGuard.Event) {
+        Thumbnails.shared.purge()
+        FileThumbs.shared.purge()
+        let why: String
+        switch event {
+        case .pressureWarning: return            // emptying caches is enough
+        case .pressureCritical: why = "Your Mac is almost out of memory"
+        case .overCeiling(let used): why = "Shoebox is using \(human(Int64(used))) of memory, more than it should"
+        }
+        var paused: [String] = []
+        if isImporting, job?.paused == false { pauseImport(); paused.append("the import") }
+        if dupes.isBusy, dupes.job?.paused == false { dupes.pause(); paused.append("the duplicate cleanup") }
+        guard !paused.isEmpty else { return }
+        alert = "\(why), so Shoebox paused \(paused.joined(separator: " and ")). Nothing was lost. Close other apps if you can, then click Resume."
+    }
+
     // MARK: Preview (Quick Look)
 
     /// A local file for the item: the copy on the drive, or a cached download from the phone.
@@ -440,13 +462,13 @@ final class AppModel: ObservableObject {
         if case .onDrive(let paths) = status(it), let u = url(forRel: paths[0]), FileManager.default.fileExists(atPath: u.path) {
             return done(u)
         }
-        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Shoebox/Preview/\(it.key.replacingOccurrences(of: "|", with: "_"))", isDirectory: true)
+        let dir = PreviewCache.folder.appendingPathComponent(it.key.replacingOccurrences(of: "|", with: "_"), isDirectory: true)
         let target = dir.appendingPathComponent(it.name)
         if FileManager.default.fileExists(atPath: target.path) { return done(target) }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         it.file.download(to: dir, as: it.name) { saved, err in
             DispatchQueue.main.async { done(err == nil ? dir.appendingPathComponent(saved ?? it.name) : nil) }
+            DispatchQueue.global(qos: .utility).async { PreviewCache.trim() }
         }
     }
 
@@ -505,7 +527,21 @@ final class AppModel: ObservableObject {
         rebuild()
     }
 
+    /// Lets the file being copied finish, then waits. Nothing is half-copied while paused.
+    func pauseImport() {
+        guard isImporting, job?.paused == false else { return }
+        job?.paused = true
+        if current == nil { job?.currentName = "" }
+    }
+
+    func resumeImport() {
+        guard isImporting, job?.paused == true else { return }
+        job?.paused = false
+        if current == nil { next() }
+    }
+
     func stop() {
+        job?.paused = false
         stopRequested = true
         for (it, _) in queue { live[it.id] = nil }
         queue.removeAll()
@@ -527,6 +563,7 @@ final class AppModel: ObservableObject {
 
     private func next() {
         guard !stopRequested, !queue.isEmpty, let root = driveURL else { return finishJob() }
+        if job?.paused == true { job?.currentName = ""; job?.currentFraction = 0; return }   // resumeImport() continues
         guard FileManager.default.fileExists(atPath: root.path) else {
             return abort("\(driveName) isn't available any more. Files already copied are safe.")
         }

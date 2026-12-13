@@ -348,7 +348,13 @@ enum OrganizeScanner {
 // MARK: - Reading a file (date, place, faces)
 
 enum MediaInspector {
+    /// Memory from each file (image data, face detection, video metadata) is released before the next
+    /// one, so organizing tens of thousands of files doesn't build up gigabytes.
     static func inspect(_ url: URL, rel: String, detectFaces: Bool) -> MediaInfo {
+        autoreleasepool { inspectFile(url, rel: rel, detectFaces: detectFaces) }
+    }
+
+    private static func inspectFile(_ url: URL, rel: String, detectFaces: Bool) -> MediaInfo {
         let ext = url.pathExtension.uppercased()
         let fileDate = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
         if sidecarExts.contains(ext) { return MediaInfo(rel: rel, kind: .sidecar, date: fileDate) }

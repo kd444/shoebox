@@ -25,6 +25,26 @@ struct DupJob {
     var result = CleanupResult()
     var finished = false
     var lastMessage = ""
+    var paused = false
+    var stopping = false
+    var bytesTotal: Int64 = 0
+    var bytesDone: Int64 = 0
+    var currentName = ""
+    var started = Date()
+    var activeSeconds: TimeInterval = 0      // time spent running, not paused
+    var resumedAt = Date()
+
+    var fraction: Double { bytesTotal > 0 ? min(1, Double(bytesDone) / Double(bytesTotal)) : Double(done) / Double(max(total, 1)) }
+    var rate: Double {
+        let t = activeSeconds + (paused ? 0 : Date().timeIntervalSince(resumedAt))
+        return Double(bytesDone) / max(t, 1)
+    }
+    var etaText: String {
+        guard rate > 0, bytesTotal > bytesDone, bytesDone > 50_000_000 else { return "estimating…" }
+        let s = Double(bytesTotal - bytesDone) / rate
+        let f = DateComponentsFormatter(); f.allowedUnits = s > 3600 ? [.hour, .minute] : [.minute, .second]; f.unitsStyle = .abbreviated
+        return "\(f.string(from: s) ?? "") left"
+    }
 }
 
 final class DuplicatesModel: ObservableObject {
@@ -37,6 +57,7 @@ final class DuplicatesModel: ObservableObject {
     @Published var search = ""
     @Published private(set) var verify: [String: VerifyState] = [:]
     @Published private(set) var job: DupJob?
+    private var control: JobControl?
     @Published private(set) var canUndo = false
     var isBusy: Bool { job.map { !$0.finished } ?? false }
 
@@ -97,19 +118,34 @@ final class DuplicatesModel: ObservableObject {
         let plans = checkedGroups.map { CleanupPlan(id: $0.id, paths: $0.paths, keeper: keeper($0)) }
         guard !plans.isEmpty else { return }
         let prot = protected
-        job = DupJob(phase: toTrash ? "Checking and moving to the Trash" : "Checking and moving aside", total: plans.count)
+        let sizes = Dictionary(uniqueKeysWithValues: checkedGroups.map { ($0.id, $0.size) })
+        let control = JobControl()
+        self.control = control
+        job = DupJob(phase: toTrash ? "Checking and moving to the Trash" : "Checking and moving aside", total: plans.count,
+                     bytesTotal: DuplicateCleaner.bytesToCheck(plans, sizes: sizes, protected: prot))
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled],
+                                                             reason: "Cleaning up duplicates")
         DispatchQueue.global(qos: .userInitiated).async {
             var last = Date.distantPast
-            let r = cleaner.run(plans, toTrash: toTrash, protected: prot) { done, partial in
-                guard Date().timeIntervalSince(last) > 0.2 || done == plans.count else { return }
+            var pendingBytes: Int64 = 0, pendingName = ""
+            let r = cleaner.run(plans, toTrash: toTrash, protected: prot, control: control, checking: { name, n in
+                pendingBytes += Int64(n); pendingName = name
+                guard Date().timeIntervalSince(last) > 0.25 else { return }
                 last = Date()
+                let b = pendingBytes, nm = pendingName; pendingBytes = 0
+                DispatchQueue.main.async { self.job?.bytesDone += b; self.job?.currentName = nm }
+            }) { done, partial in
                 DispatchQueue.main.async { self.job?.done = done; self.job?.result = partial }
             }
             DispatchQueue.main.async {
+                ProcessInfo.processInfo.endActivity(activity)
+                self.control = nil
                 for id in r.identicalSets { self.verify[id] = .identical }
                 for id in r.differingSets { self.verify[id] = .differs }
-                self.job?.done = plans.count; self.job?.result = r; self.job?.finished = true
-                var msg = "Moved \(r.moved) extra cop\(r.moved == 1 ? "y" : "ies")" + (toTrash ? " to the Trash" : " to “\(duplicatesFolderName)”")
+                self.job?.done = r.setsDone; self.job?.result = r; self.job?.finished = true
+                self.job?.paused = false; self.job?.stopping = false
+                var msg = (r.stopped ? "Stopped after \(r.setsDone.formatted()) of \(plans.count.formatted()) sets. " : "")
+                    + "Moved \(r.moved) extra cop\(r.moved == 1 ? "y" : "ies")" + (toTrash ? " to the Trash" : " to “\(duplicatesFolderName)”")
                 if r.differentContents > 0 { msg += ". Kept \(r.differentContents) that share a name and size but have different contents" }
                 if r.protectedSkipped > 0 { msg += ". Left \(r.protectedSkipped) in protected folders" }
                 if r.errors > 0 { msg += ". \(r.errors) couldn't be moved" }
@@ -117,6 +153,26 @@ final class DuplicatesModel: ObservableObject {
                 self.app.rescan()
             }
         }
+    }
+
+    func pause() {
+        guard let control, job?.paused == false else { return }
+        control.pause()
+        if let j = job { job?.activeSeconds += Date().timeIntervalSince(j.resumedAt) }
+        job?.paused = true
+    }
+
+    func resume() {
+        guard let control, job?.paused == true else { return }
+        control.resume()
+        job?.paused = false; job?.resumedAt = Date()
+    }
+
+    /// Finishes the file in hand, then stops. Everything already moved stays moved and can be undone.
+    func stop() {
+        guard let control else { return }
+        job?.paused = false; job?.stopping = true
+        control.cancel()
     }
 
     func refreshUndo() { canUndo = cleaner?.canUndo ?? false }
@@ -133,14 +189,15 @@ final class DuplicatesModel: ObservableObject {
 
 final class FileThumbs {
     static let shared = FileThumbs()
-    private let cache = NSCache<NSURL, NSImage>()
+    private let cache: NSCache<NSURL, NSImage> = { let c = NSCache<NSURL, NSImage>(); c.countLimit = 1000; c.totalCostLimit = 150_000_000; return c }()
+    func purge() { cache.removeAllObjects() }
     func load(_ url: URL, size: CGFloat) async -> NSImage? {
         if let i = cache.object(forKey: url as NSURL) { return i }
         let req = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: size, height: size),
                                                scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
         guard let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req) else { return nil }
         let img = rep.nsImage
-        cache.setObject(img, forKey: url as NSURL)
+        cache.setObject(img, forKey: url as NSURL, cost: imageCost(img))
         return img
     }
 }
@@ -212,7 +269,7 @@ struct DuplicatesView: View {
                 .fixedSize()
                 .help("Files in protected folders are never moved, even if they're duplicates.")
                 Picker("Keep the copy in", selection: $model.keepFolder) {
-                    Text("Best guess (inside a folder, shortest path)").tag(String?.none)
+                    Text("Best guess (organized folders, not Downloads)").tag(String?.none)
                     Divider()
                     ForEach(model.topFolders, id: \.self) { f in Text(f.isEmpty ? "Top level of drive" : f).tag(String?.some(f)) }
                 }
@@ -232,9 +289,28 @@ struct DuplicatesView: View {
                     Label(j.lastMessage, systemImage: j.result.errors > 0 ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(j.result.errors > 0 ? .orange : .green)
                 } else {
-                    HStack {
-                        Text("\(j.phase)… \(j.done.formatted()) of \(j.total.formatted()) sets").monospacedDigit()
-                        ProgressView(value: Double(j.done), total: Double(max(j.total, 1)))
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(j.stopping ? "Stopping…" : j.paused ? "Paused" : "\(j.phase)…").fontWeight(.semibold)
+                            Text("\(j.done.formatted()) of \(j.total.formatted()) sets").monospacedDigit()
+                            if !j.paused && !j.stopping { Text(j.currentName).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
+                            Spacer()
+                            if j.paused {
+                                Button { model.resume() } label: { Label("Resume", systemImage: "play.fill") }
+                            } else {
+                                Button { model.pause() } label: { Label("Pause", systemImage: "pause.fill") }.disabled(j.stopping)
+                            }
+                            Button(role: .cancel) { model.stop() } label: { Label("Stop", systemImage: "stop.fill") }.disabled(j.stopping)
+                        }
+                        ProgressView(value: j.fraction).tint(j.paused ? .orange : .accentColor)
+                        HStack {
+                            Text("Checked \(human(j.bytesDone)) of \(human(j.bytesTotal))" + (j.paused ? "" : " · \(human(Int64(j.rate)))/s · \(j.etaText)"))
+                            Text("· \(j.result.moved.formatted()) moved so far").foregroundStyle(.secondary)
+                        }
+                        .font(.caption).monospacedDigit()
+                        Text(j.paused ? "Nothing is happening while paused. You can quit safely; everything moved so far can be undone."
+                                      : "Pause or Stop at any time: files already moved stay moved and can be undone.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

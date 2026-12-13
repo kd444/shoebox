@@ -324,3 +324,129 @@ struct InterruptionTests {
         #expect(drive.read("Extra/A.JPG") == "new file")       // never overwritten
     }
 }
+
+// MARK: - Keeping the organized copy, pause and stop
+
+@Suite("Keeper and job control")
+struct KeeperAndControlTests {
+    @Test func organizedLibraryBeatsDownloadsAndReviewFolders() {
+        // Real cases: the old shortest-path rule kept the Downloads / review copy and trashed the library one.
+        let c0009 = ["Documents/Downloads 2026/untitled folder/LA Trip/LA trip/Day1/C0009.MP4",
+                     "Documents/Downloads 2026/untitled folder/Images_Photos/LA_Trip/LA trip/Day1/C0009.MP4",
+                     "Photos & Videos/2025/2025-11 - Death Valley, Los Angeles, CA/Videos/C0009.MP4"]
+        #expect(chooseKeeper(paths: c0009) == c0009[2])
+        let img = ["Photos & Videos/Duplicates to review/IMG_8902.MOV",
+                   "Documents/Downloads 2026/untitled folder/LA Trip/IMG_8902.MOV",
+                   "Photos & Videos/2025/2025-11 - Death Valley, Los Angeles, CA/Videos/IMG_8902.MOV"]
+        #expect(chooseKeeper(paths: img) == img[2])
+        #expect(chooseKeeper(paths: img, preferredFolder: "Photos & Videos") == img[2])
+    }
+
+    @Test func messyFolderDetectionUsesWholeWords() {
+        #expect(messiness("Trips/Temple Run 2024/IMG.JPG") == 0)        // "Temple" is not "temp"
+        #expect(messiness("Old Town Rome/IMG.JPG") == 0)
+        #expect(messiness("Misc Copy/IMG.JPG") == 1)
+        #expect(messiness("Downloads/New Folder With Items 3/IMG.JPG") == 2)
+        #expect(messiness("Photos/2025/IMG.JPG") == 0)
+        #expect(isDateOrganized("Photos/2025-11 - Goa/IMG.JPG"))
+        #expect(!isDateOrganized("Photos/Goa/IMG_2025.JPG"))              // a year in the file name doesn't count
+    }
+
+    @Test func stopLeavesTheRestUntouchedAndStaysUndoable() throws {
+        let drive = try TempDrive()
+        let names = (1...6).map { "F\($0).JPG" }
+        for n in names { try drive.write("Keep/\(n)", n); try drive.write("Extra/\(n)", n) }
+        let control = JobControl()
+        let cleaner = DuplicateCleaner(root: drive.root)
+        let r = cleaner.run(names.map { CleanupPlan(id: $0, paths: ["Keep/\($0)", "Extra/\($0)"], keeper: "Keep/\($0)") },
+                            toTrash: false, control: control) { done, _ in if done == 2 { control.cancel() } }
+        #expect(r.stopped && r.moved == 2 && r.setsDone == 2)
+        #expect(!drive.exists("Extra/F1.JPG") && !drive.exists("Extra/F2.JPG"))
+        for n in names.dropFirst(2) { #expect(drive.exists("Extra/\(n)")) }   // untouched after Stop
+        #expect(cleaner.undoLast() == 2)
+        for n in names { #expect(drive.exists("Extra/\(n)") && drive.exists("Keep/\(n)")) }
+    }
+
+    @Test func pauseBlocksUntilResume() throws {
+        let drive = try TempDrive()
+        for f in ["A", "B"] { try drive.write("Keep/\(f).JPG", f); try drive.write("Extra/\(f).JPG", f) }
+        let control = JobControl()
+        let cleaner = DuplicateCleaner(root: drive.root)
+        let plans = ["A", "B"].map { CleanupPlan(id: $0, paths: ["Keep/\($0).JPG", "Extra/\($0).JPG"], keeper: "Keep/\($0).JPG") }
+        let done = DispatchSemaphore(value: 0)
+        var result = CleanupResult()
+        control.pause()
+        DispatchQueue.global().async {
+            result = cleaner.run(plans, toTrash: false, control: control)
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 0.5) == .timedOut)            // paused: nothing happens
+        #expect(drive.exists("Extra/A.JPG") && drive.exists("Extra/B.JPG"))
+        control.resume()
+        #expect(done.wait(timeout: .now() + 5) == .success)
+        #expect(result.moved == 2 && !result.stopped)
+    }
+
+    @Test func bytesToCheckCountsEveryCopyExceptProtected() {
+        let plans = [CleanupPlan(id: "a", paths: ["P/a", "Q/a", "R/a"], keeper: "P/a")]
+        #expect(DuplicateCleaner.bytesToCheck(plans, sizes: ["a": 100]) == 300)
+        #expect(DuplicateCleaner.bytesToCheck(plans, sizes: ["a": 100], protected: ["R"]) == 200)
+    }
+}
+
+@Suite("Memory")
+struct MemoryTests {
+    private func peakMB() -> Int { var u = rusage(); getrusage(RUSAGE_SELF, &u); return Int(u.ru_maxrss / 1_048_576) }
+
+    /// v1.0 kept every 4 MB chunk until the job ended: checking 50 GB of duplicates used 50 GB of memory.
+    @Test func hashingBigFilesOnABackgroundThreadUsesLittleMemory() throws {
+        let drive = try TempDrive()
+        let url = drive.root.appendingPathComponent("big.bin")
+        FileManager.default.createFile(atPath: url.path, contents: nil)
+        let h = try FileHandle(forWritingTo: url)
+        let block = Data((0..<(8 << 20)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        for _ in 0..<64 { try h.write(contentsOf: block) }    // 512 MB
+        try h.close()
+        let before = peakMB()
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { _ = sha256(url); done.signal() }
+        done.wait()
+        #expect(peakMB() - before < 128)
+    }
+}
+
+@Suite("Resources")
+struct ResourceTests {
+    @Test func previewCacheKeepsMostRecentUnderTheCap() throws {
+        let drive = try TempDrive()
+        let fm = FileManager.default
+        for (i, name) in ["old", "mid", "new"].enumerated() {
+            let u = try drive.write("\(name)/\(name).MOV", String(repeating: "x", count: 1000))
+            let d = Date(timeIntervalSinceNow: Double(i - 10) * 3600)
+            try fm.setAttributes([.modificationDate: d], ofItemAtPath: u.path)
+            var v = URLResourceValues(); v.contentAccessDate = d; var uu = u; try uu.setResourceValues(v)
+        }
+        try drive.write("keep-me.txt", "")   // a file directly in the folder must not take the folder with it
+        PreviewCache.trim(drive.root, maxBytes: 2000)
+        #expect(!drive.exists("old/old.MOV") && !drive.exists("old"))
+        #expect(drive.exists("mid/mid.MOV") && drive.exists("new/new.MOV"))
+        #expect(fm.fileExists(atPath: drive.root.path))
+    }
+
+    @Test func boundedForEachVisitsEveryIndexOnceWithFewThreads() {
+        let lock = NSLock()
+        var seen = [Int](), active = 0, maxActive = 0
+        boundedConcurrentForEach(200, workers: 3) { i in
+            lock.lock(); active += 1; maxActive = max(maxActive, active); seen.append(i); lock.unlock()
+            usleep(200)
+            lock.lock(); active -= 1; lock.unlock()
+        }
+        #expect(seen.sorted() == Array(0..<200))
+        #expect(maxActive <= 3)
+    }
+
+    @Test func memoryReadingsAreSane() {
+        #expect(MemoryInfo.footprint() > 1_000_000)
+        #expect(MemoryInfo.ceiling >= 1_500_000_000 && MemoryInfo.ceiling <= 4_000_000_000)
+    }
+}
